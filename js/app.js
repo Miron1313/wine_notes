@@ -9,14 +9,14 @@ import {
   exportJSON, importJSON, exportCSV, exportMarkdown, lastBackup, needsBackupReminder,
 } from './backup.js';
 import {
-  getBudget, setMonthlyBudget, budgetFor, thisMonth, monthLabel,
+  getBudget, setMonthlyBudget, budgetFor, thisMonth, monthLabel, monthOf,
 } from './budget.js';
 import { causeEffectHTML, renderGlossary, typicalityHTML } from './study.js';
 import { renderQuiz } from './quiz.js';
 import { LABEL_TERMS, termNote } from '../data/label-terms.js';
-import { t, getLang, setLang, locale, LANGS } from './i18n.js';
+import { t, hint, getLang, setLang, locale, LANGS } from './i18n.js';
 import { formatKRW } from './money.js';
-import { COLOR_KEYS } from '../data/wset-l2-sat.js';
+import { COLOR_KEYS, SAT } from '../data/wset-l2-sat.js';
 import { esc, $, $$, toast } from './util.js';
 
 const view = $('#view');
@@ -25,6 +25,56 @@ let lastHash = location.hash;
 
 // 목록 필터 상태 (화면을 오가도 유지)
 const filter = { q: '', color: '', blind: '', compare: false, picked: new Set() };
+
+// 첫 화면 보기 방식: 'grid'(갤러리) 또는 'list'. 기기마다 기억
+let layout = 'grid';
+try { layout = localStorage.getItem('wine-layout') === 'list' ? 'list' : 'grid'; } catch { /* 무시 */ }
+
+// 상세 화면 스와이프 순서 (갤러리에 보이던 순서) · 갤러리로 돌아올 때 스크롤 위치
+let galleryOrder = [];
+let galleryScroll = 0;
+
+// 갤러리 타일: 사진이 없으면 와인 색 타일 위에 내가 적은 이름
+function tileHTML(r) {
+  const hidden = isHidden(r);
+  const name = hidden ? title(r) : (r.info.name || title(r));
+  return `<a class="tile ${r.info.color}${filter.picked.has(r.id) ? ' picked' : ''}" href="#/view/${r.id}" data-id="${r.id}" aria-label="${esc(title(r))}">
+    ${r.photo ? `<img src="${r.photo}" alt="" loading="lazy" decoding="async">`
+      : `<span class="tile-name">${hidden ? '🕵️<br>' : ''}${esc(name)}${!hidden && r.info.vintage ? `<small>${esc(r.info.vintage)}</small>` : ''}</span>`}
+    ${r.photo && hidden ? '<span class="tile-badge left">🕵️</span>' : ''}
+    ${r.personal.rating ? `<span class="tile-badge">★${r.personal.rating}</span>` : ''}
+  </a>`;
+}
+
+// 월별로 묶은 갤러리 (최신이 위)
+function galleryHTML(rows) {
+  const groups = [];
+  for (const r of rows) {
+    const m = monthOf(r.info.date);
+    if (!groups.length || groups.at(-1).m !== m) groups.push({ m, rows: [] });
+    groups.at(-1).rows.push(r);
+  }
+  return groups.map((g) => `<section class="month">
+    <h2 class="month-head">${esc(/^\d{4}-\d{2}$/.test(g.m) ? monthLabel(g.m) : t('gallery.noDate'))} <span class="muted">${g.rows.length}</span></h2>
+    <div class="gallery">${g.rows.map(tileHTML).join('')}</div></section>`).join('');
+}
+
+function cardsHTML(rows) {
+  return `<ul class="cards">${rows.map((r) => {
+    const hidden = isHidden(r);
+    const sc = r.blind.enabled && r.blind.revealed ? blindScore(r) : null;
+    return `<li><a class="wine-card ${r.info.color}${filter.picked.has(r.id) ? ' picked' : ''}" href="#/view/${r.id}" data-id="${r.id}">
+      ${r.photo ? `<img src="${r.photo}" alt="" loading="lazy">` : `<div class="swatch"></div>`}
+      <div class="wc-body">
+        <div class="wc-title">${esc(title(r))} ${!hidden && r.info.vintage ? `<span class="muted">${esc(r.info.vintage)}</span>` : ''}</div>
+        <div class="wc-sub">${hidden ? esc(t('list.unrevealed')) : esc([r.info.grapes.join(', '), r.info.region || r.info.country].filter(Boolean).join(' · '))}</div>
+        <div class="wc-meta">${esc(r.info.date)} · ${esc(colorLabel(r.info.color))}
+          ${r.sat.conclusion.quality ? ` · ${esc(r.sat.conclusion.quality)}` : ''}
+          ${r.personal.rating ? ` · ${'★'.repeat(r.personal.rating)}` : ''}
+          ${sc ? ` · <span class="badge">${esc(t('list.blindScore', `${sc.correct}/${sc.total}`))}</span>` : ''}</div>
+      </div></a></li>`;
+  }).join('')}</ul>`;
+}
 
 async function renderList() {
   const all = (await db.all()).map(normalize);
@@ -41,6 +91,8 @@ async function renderList() {
     return hay.join(' ').toLowerCase().includes(q);
   });
 
+  galleryOrder = rows.map((r) => r.id);
+
   const banner = needsBackupReminder(all.length)
     ? `<div class="banner">💾 ${esc(t(lastBackup() ? 'backup.overdue' : 'backup.never'))} ${esc(t('backup.onlyHere'))}
         <button class="btn small" id="quick-backup">${esc(t('backup.now'))}</button></div>` : '';
@@ -48,7 +100,10 @@ async function renderList() {
   view.innerHTML = `
     ${banner}
     <div class="list-head">
-      <input type="search" id="q" placeholder="${esc(t('search.ph'))}" value="${esc(filter.q)}">
+      <div class="search-row">
+        <input type="search" id="q" placeholder="${esc(t('search.ph'))}" value="${esc(filter.q)}">
+        <button class="btn small ghost" id="layout-toggle" aria-label="${esc(t(layout === 'grid' ? 'gallery.toList' : 'gallery.toGrid'))}">${layout === 'grid' ? '☰' : '▦'}</button>
+      </div>
       <div class="chips filters">
         ${[['', t('filter.all')], ...COLOR_KEYS.map((k) => [k, colorLabel(k)])].map(([k, l]) => `
           <button class="chip small${filter.color === k ? ' on' : ''}" data-color="${k}">${esc(l)}</button>`).join('')}
@@ -59,20 +114,7 @@ async function renderList() {
     </div>
     ${filter.compare ? `<div class="compare-bar">${esc(t('compare.pick', filter.picked.size))}
       <button class="btn small primary" id="compare-go" ${filter.picked.size < 2 ? 'disabled' : ''}>${esc(t('compare.go'))}</button></div>` : ''}
-    ${rows.length ? `<ul class="cards">${rows.map((r) => {
-      const hidden = isHidden(r);
-      const sc = r.blind.enabled && r.blind.revealed ? blindScore(r) : null;
-      return `<li><a class="wine-card ${r.info.color}${filter.picked.has(r.id) ? ' picked' : ''}" href="#/view/${r.id}" data-id="${r.id}">
-        ${r.photo ? `<img src="${r.photo}" alt="" loading="lazy">` : `<div class="swatch"></div>`}
-        <div class="wc-body">
-          <div class="wc-title">${esc(title(r))} ${!hidden && r.info.vintage ? `<span class="muted">${esc(r.info.vintage)}</span>` : ''}</div>
-          <div class="wc-sub">${hidden ? esc(t('list.unrevealed')) : esc([r.info.grapes.join(', '), r.info.region || r.info.country].filter(Boolean).join(' · '))}</div>
-          <div class="wc-meta">${esc(r.info.date)} · ${esc(colorLabel(r.info.color))}
-            ${r.sat.conclusion.quality ? ` · ${esc(r.sat.conclusion.quality)}` : ''}
-            ${r.personal.rating ? ` · ${'★'.repeat(r.personal.rating)}` : ''}
-            ${sc ? ` · <span class="badge">${esc(t('list.blindScore', `${sc.correct}/${sc.total}`))}</span>` : ''}</div>
-        </div></a></li>`;
-    }).join('')}</ul>`
+    ${rows.length ? (layout === 'grid' ? galleryHTML(rows) : cardsHTML(rows))
       : `<div class="empty">${all.length ? esc(t('list.noMatch'))
         : `🍷<br>${esc(t('list.emptyTitle'))}<br><small>${esc(t('list.emptyHint'))}</small>`}</div>`}`;
 
@@ -86,6 +128,11 @@ async function renderList() {
     if (!el) return;
     if (el.dataset.color !== undefined) { filter.color = el.dataset.color; renderList(); }
     else if (el.dataset.blind) { filter.blind = filter.blind === el.dataset.blind ? '' : el.dataset.blind; renderList(); }
+    else if (el.id === 'layout-toggle') {
+      layout = layout === 'grid' ? 'list' : 'grid';
+      try { localStorage.setItem('wine-layout', layout); } catch { /* 무시 */ }
+      renderList();
+    }
     else if (el.id === 'compare-toggle') { filter.compare = !filter.compare; filter.picked.clear(); renderList(); }
     else if (el.id === 'compare-go') { location.hash = `#/compare?ids=${[...filter.picked].join(',')}`; }
     else if (el.id === 'quick-backup') { await doBackup(); renderList(); }
@@ -99,6 +146,30 @@ async function renderList() {
   };
 }
 
+// 상세 맨 위 "한눈에 보기": 평점·가격·아로마·맛·구조감·후기
+function summaryHTML(r) {
+  if (isHidden(r)) return '';
+  const p = r.personal;
+  const i = r.info;
+  const chips = (arr) => `<div class="chips">${arr.map((a) => `<span class="chip small static">${esc(a)}</span>`).join('')}</div>`;
+  const structure = ['sweetness', 'acidity', 'tannin', 'body', 'finish']
+    .filter((k) => r.sat.palate[k])
+    .map((k) => { const f = SAT.palate.fields[k]; return `<span><small>${esc(hint(f) || f.label)}</small>${esc(r.sat.palate[k])}</span>`; });
+  const rows = [
+    p.rating && `<div class="sum-top"><div class="stars static">${'★'.repeat(p.rating)}${'☆'.repeat(5 - p.rating)}</div>
+      ${p.verdict ? `<span class="verdict ${p.verdict}">${esc(t(`verdict.${p.verdict}`))}</span>` : ''}</div>`,
+    !p.rating && p.verdict && `<p><span class="verdict ${p.verdict}">${esc(t(`verdict.${p.verdict}`))}</span></p>`,
+    (i.price || i.shop) && `<p class="sum-price">💰 <b>${esc(formatKRW(i.price) || '')}</b> ${i.shop ? `<span class="muted">· ${esc(i.shop)}</span>` : ''}</p>`,
+    r.sat.nose.aromas.length && `<h3>👃 ${esc(t('sum.aromas'))}</h3>${chips(r.sat.nose.aromas)}`,
+    r.sat.palate.flavours.length && `<h3>👅 ${esc(t('sum.flavours'))}</h3>${chips(r.sat.palate.flavours)}`,
+    structure.length && `<h3>⚖️ ${esc(t('sum.structure'))}</h3><div class="structure">${structure.join('')}</div>`,
+    p.notes && `<h3>📝 ${esc(t('sum.review'))}</h3><p class="note">${esc(p.notes)}</p>`,
+    p.learning && `<p class="learning">💡 ${esc(p.learning)}</p>`,
+    p.rebuy && `<p class="small">${esc(t('note.rebuy', t(`rebuy.${p.rebuy}`)))}</p>`,
+  ].filter(Boolean);
+  return rows.length ? `<section class="card summary"><h2>${esc(t('sum.title'))}</h2>${rows.join('')}</section>` : '';
+}
+
 async function renderView(id) {
   const raw = await db.get(id);
   if (!raw) { view.innerHTML = `<p class="empty">${esc(t('notFound'))}</p>`; return; }
@@ -108,7 +179,6 @@ async function renderView(id) {
   const sc = r.blind.enabled && r.blind.revealed ? blindScore(r) : null;
   const info = hidden ? [] : [
     [t('f.grapes'), i.grapes.join(', ')], [t('f.region'), [i.region, i.country].filter(Boolean).join(', ')],
-    [t('f.price'), [formatKRW(i.price), i.shop].filter(Boolean).join(' · ')],
     [t('f.spent'), formatKRW(i.spent)], [t('f.gi'), i.gi],
   ];
   if (!hidden) {
@@ -119,10 +189,26 @@ async function renderView(id) {
   info.push([t('f.style'), [colorLabel(i.color), styleLabel(i.style), i.method && t(`method.${i.method}`)].filter(Boolean).join(' · ')], [t('f.date'), i.date],
     [t('f.place'), i.place], [t('f.companions'), i.companions]);
 
+  // 스와이프 순서: 갤러리에서 왔으면 그 순서, 바로 들어왔으면 전체 기록 순서
+  if (!galleryOrder.includes(id)) galleryOrder = (await db.all()).map((x) => x.id);
+  const pos = galleryOrder.indexOf(id);
+  const prev = galleryOrder[pos - 1];
+  const next = galleryOrder[pos + 1];
+
   view.innerHTML = `
     <article class="detail">
-      ${r.photo ? `<img class="hero" src="${r.photo}" alt="${esc(t('photo.alt'))}">` : ''}
+      <div class="pager">
+        <a class="btn small ghost" href="#/">‹ ${esc(t('gallery.back'))}</a>
+        <span class="muted small">${pos + 1} / ${galleryOrder.length}</span>
+        <span class="pager-arrows">
+          <button class="btn small ghost" data-go="${prev || ''}" ${prev ? '' : 'disabled'} aria-label="${esc(t('gallery.prev'))}">‹</button>
+          <button class="btn small ghost" data-go="${next || ''}" ${next ? '' : 'disabled'} aria-label="${esc(t('gallery.next'))}">›</button>
+        </span>
+      </div>
+      ${r.photo ? `<img class="hero" src="${r.photo}" alt="${esc(t('photo.alt'))}">`
+        : `<div class="hero-tile ${i.color}"><span>${esc(hidden ? title(r) : (i.name || title(r)))}</span></div>`}
       <h1>${esc(title(r))} ${!hidden && i.vintage ? `<span class="muted">${esc(i.vintage)}</span>` : ''}</h1>
+      ${summaryHTML(r)}
       <dl class="info">${info.filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
 
       ${hidden ? `<div class="banner">${esc(t('blind.inProgress'))}
@@ -147,18 +233,37 @@ async function renderView(id) {
         ${r.sat.conclusion.reason ? `<p class="note">${esc(t('note.reason', r.sat.conclusion.reason))}</p>` : ''}
       </section>
 
-      ${r.personal.rating || r.personal.rebuy || r.personal.notes || r.personal.verdict || r.personal.learning ? `<section class="card"><h2>${esc(t('sec.personal'))}</h2>
-        ${r.personal.verdict ? `<p><span class="verdict ${r.personal.verdict}">${esc(t(`verdict.${r.personal.verdict}`))}</span></p>` : ''}
-        ${r.personal.learning ? `<p class="learning">💡 ${esc(r.personal.learning)}</p>` : ''}
-        ${r.personal.rating ? `<div class="stars static">${'★'.repeat(r.personal.rating)}${'☆'.repeat(5 - r.personal.rating)}</div>` : ''}
-        ${r.personal.rebuy ? `<p>${esc(t('note.rebuy', t(`rebuy.${r.personal.rebuy}`)))}</p>` : ''}
-        ${r.personal.notes ? `<p class="note">${esc(r.personal.notes)}</p>` : ''}</section>` : ''}
-
       <div class="actions">
         ${!hidden && i.grapes[0] ? `<a class="btn ghost" href="#/compare?grape=${encodeURIComponent(i.grapes[0])}">${esc(t('compareSameGrape'))}</a>` : ''}
         <a class="btn primary" href="#/edit/${r.id}">${esc(t('btn.edit'))}</a>
       </div>
     </article>`;
+
+  const art = $('.detail', view);
+  const go = (to, dir) => {
+    if (!to) return;
+    art.classList.add(dir < 0 ? 'out-right' : 'out-left');
+    // 뒤로 가기는 갤러리로 돌아가도록 기록을 쌓지 않고 바꿈
+    setTimeout(() => location.replace(`#/view/${to}`), 120);
+  };
+  $('.pager-arrows', view).onclick = (e) => {
+    const b = e.target.closest('[data-go]');
+    if (b?.dataset.go) go(b.dataset.go, b.dataset.go === prev ? -1 : 1);
+  };
+  // 좌우 스와이프: 가로로 충분히 밀었을 때만 (세로 스크롤·가로 스크롤 표는 제외)
+  let sx = null; let sy = 0;
+  art.addEventListener('touchstart', (e) => {
+    sx = e.target.closest('.table-wrap, .chips, input, textarea') || e.touches.length > 1 ? null : e.touches[0].clientX;
+    sy = e.touches[0].clientY;
+  }, { passive: true });
+  art.addEventListener('touchend', (e) => {
+    if (sx === null) return;
+    const dx = e.changedTouches[0].clientX - sx;
+    const dy = e.changedTouches[0].clientY - sy;
+    sx = null;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    if (dx < 0) go(next, 1); else go(prev, -1);
+  }, { passive: true });
 
   $('#copy-sat').onclick = async () => {
     const text = [title(r), ...satLines(r).map((s) => `${s.label}: ${s.rows.map(([k, v]) => `${k} ${v}`).join('; ')}`)].join('\n');
@@ -281,6 +386,9 @@ async function route({ keepScroll = false } = {}) {
     return;
   }
   leaveGuard = null;
+  const fromList = (lastHash || '#/').split('?')[0] === '#/' || lastHash === '';
+  if (fromList) galleryScroll = window.scrollY;
+  const fromView = lastHash.startsWith('#/view/');
   lastHash = location.hash;
   view.onclick = null; view.oninput = null; view.onchange = null; view.onkeydown = null;
 
@@ -308,7 +416,7 @@ async function route({ keepScroll = false } = {}) {
     console.error(err);
     view.innerHTML = `<p class="empty">${esc(t('error.generic', err.message))}</p>`;
   }
-  window.scrollTo(0, keepScroll ? y : 0);
+  window.scrollTo(0, keepScroll ? y : (parts[0] === undefined && fromView ? galleryScroll : 0));
 }
 
 window.addEventListener('hashchange', () => route());

@@ -47,6 +47,9 @@ export const STRINGS = {
     'search.ph': '와인, 품종, 산지, 아로마 검색',
     'filter.all': '전체', 'filter.blind': '🕵️ 블라인드', 'filter.pending': '공개 전', 'filter.compare': '⇆ 비교',
     'compare.pick': '비교할 와인을 2~4개 고르세요 ({x}개 선택)', 'compare.go': '비교하기', 'compare.max': '최대 4개까지 비교할 수 있어요',
+    'gallery.toList': '목록으로 보기', 'gallery.toGrid': '갤러리로 보기', 'gallery.noDate': '날짜 없음',
+    'gallery.back': '갤러리', 'gallery.prev': '이전 와인', 'gallery.next': '다음 와인',
+    'sum.title': '한눈에 보기', 'sum.aromas': '아로마', 'sum.flavours': '맛', 'sum.structure': '구조감', 'sum.review': '후기',
     'list.unrevealed': '🕵️ 정답 공개 전', 'list.blindScore': '블라인드 {x}', 'list.noMatch': '조건에 맞는 기록이 없습니다.',
     'list.emptyTitle': '첫 와인을 기록해 보세요.', 'list.emptyHint': '아래 + 버튼을 누르세요',
 
@@ -200,6 +203,9 @@ export const STRINGS = {
     'search.ph': 'Search wine, grape, region, aroma',
     'filter.all': 'All', 'filter.blind': '🕵️ Blind', 'filter.pending': 'Unrevealed', 'filter.compare': '⇆ Compare',
     'compare.pick': 'Pick 2–4 wines to compare ({x} selected)', 'compare.go': 'Compare', 'compare.max': 'You can compare up to 4 wines',
+    'gallery.toList': 'Show as list', 'gallery.toGrid': 'Show as gallery', 'gallery.noDate': 'No date',
+    'gallery.back': 'Gallery', 'gallery.prev': 'Previous wine', 'gallery.next': 'Next wine',
+    'sum.title': 'At a glance', 'sum.aromas': 'Aromas', 'sum.flavours': 'Flavours', 'sum.structure': 'Structure', 'sum.review': 'Review',
     'list.unrevealed': '🕵️ Not revealed yet', 'list.blindScore': 'Blind {x}', 'list.noMatch': 'No tastings match.',
     'list.emptyTitle': 'Log your first wine.', 'list.emptyHint': 'Tap the + button below',
 
@@ -353,6 +359,9 @@ export const STRINGS = {
     'search.ph': 'Поиск: вино, сорт, регион, аромат',
     'filter.all': 'Все', 'filter.blind': '🕵️ Слепые', 'filter.pending': 'Не раскрыты', 'filter.compare': '⇆ Сравнить',
     'compare.pick': 'Выберите 2–4 вина для сравнения (выбрано: {x})', 'compare.go': 'Сравнить', 'compare.max': 'Можно сравнить не более 4 вин',
+    'gallery.toList': 'Показать списком', 'gallery.toGrid': 'Показать галереей', 'gallery.noDate': 'Без даты',
+    'gallery.back': 'Галерея', 'gallery.prev': 'Предыдущее вино', 'gallery.next': 'Следующее вино',
+    'sum.title': 'Коротко', 'sum.aromas': 'Ароматы', 'sum.flavours': 'Вкус', 'sum.structure': 'Структура', 'sum.review': 'Отзыв',
     'list.unrevealed': '🕵️ Ответ не раскрыт', 'list.blindScore': 'Слепая {x}', 'list.noMatch': 'Ничего не найдено.',
     'list.emptyTitle': 'Запишите своё первое вино.', 'list.emptyHint': 'Нажмите кнопку + внизу',
 
